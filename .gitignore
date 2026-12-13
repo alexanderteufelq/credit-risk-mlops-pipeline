@@ -24,3 +24,5 @@ models/*.joblib
 .pytest_cache/
 .ruff_cache/
 .env
+.github/
+GEMINI.md

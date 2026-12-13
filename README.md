@@ -10,6 +10,20 @@ In credit risk and collections, standard classification accuracy or a default `0
 
 This project frames model evaluation around **expected business cost** and packages the full lifecycle—from reproducible feature engineering and experiment tracking to containerized REST serving and drift detection.
 
+### Modeling Strategy & Regulatory Constraints
+
+To reflect real-world credit underwriting requirements (including the obligation to explain adverse/rejection decisions to applicants), the project evaluates **two modeling tracks**:
+- **Unconstrained Model (Benchmark):** Maximizes predictive performance without feature or interpretability restrictions (e.g., LightGBM / XGBoost).
+- **Constrained Model (Explainable & Compliant):** Uses an intrinsically interpretable model (e.g., Logistic Regression / Scorecard with WoE, or EBM) so individual rejections can be backed by clear, auditable reason codes.
+- **Protected & Sensitive Features:** Discriminatory attributes such as `SEX` are excluded from the constrained model (and `MARRIAGE` should be reviewed under local compliance rules). `AGE` sits in a gray area and is retained, but should be monitored for fairness and drift.
+
+## Dataset
+
+This project uses the **Default of Credit Card Clients** dataset from the [UCI Machine Learning Repository](https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients), covering credit card clients in Taiwan from April 2005 to September 2005 (30,000 clients, 25 variables including demographics, credit limits, repayment status, monthly bill statements, previous payments, and the target `default.payment.next.month`).
+
+- Place the raw CSV at `data/UCI_Credit_Card.csv` (raw data files are gitignored).
+- See [data/README.md](data/README.md) for the full 25-variable data dictionary and source citation.
+
 ## Architecture
 
 ```text
@@ -22,7 +36,7 @@ raw data ─▶ features.py ─▶ train.py (Stratified CV + MLflow) ─▶ mode
 
 ```text
 ├── .github/workflows/ci.yml    # Automated linting (ruff) & tests (pytest)
-├── data/                       # Dataset folder (gitignored)
+├── data/                       # Dataset folder (raw CSVs gitignored) & data dictionary (README.md)
 ├── models/                     # Saved model & metadata artifacts
 ├── notebooks/                  # Exploratory analysis & business framing
 ├── src/
@@ -86,3 +100,7 @@ curl -X POST http://localhost:8000/predict \
 |---|---|---|---|---|
 | Logistic Regression (Baseline) | — | — | — | — |
 | LightGBM | — | — | — | — |
+
+## Acknowledgements
+
+Dataset source: Lichman, M. (2013). *UCI Machine Learning Repository* [http://archive.ics.uci.edu/ml]. Irvine, CA: University of California, School of Information and Computer Science.
