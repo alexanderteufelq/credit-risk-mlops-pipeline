@@ -19,6 +19,7 @@ dependencies = [
     "scipy>=1.13.0",
     "mlflow>=2.14.0",
     "joblib>=1.4.0",
+    "ipykernel>=7.3.0",
 ]
 
 [project.optional-dependencies]
