@@ -15,7 +15,7 @@ This project frames model evaluation around **expected business cost** and packa
 To reflect real-world credit underwriting requirements (including the obligation to explain adverse/rejection decisions to applicants), the project evaluates **two modeling tracks**:
 - **Unconstrained Model (Benchmark):** Maximizes predictive performance without feature or interpretability restrictions (e.g., LightGBM / XGBoost).
 - **Constrained Model (Explainable & Compliant):** Uses an intrinsically interpretable model (e.g., Logistic Regression / Scorecard with WoE, or EBM) so individual rejections can be backed by clear, auditable reason codes.
-- **Protected & Sensitive Features:** Discriminatory attributes such as `SEX` are excluded from the constrained model (and `MARRIAGE` should be reviewed under local compliance rules). `AGE` sits in a gray area and is retained, but should be monitored for fairness and drift.
+- **Protected & Sensitive Features:** Discriminatory attributes such as `SEX` are excluded from the constrained model (and `MARRIAGE` is evaluated for CV lift and compliance). `AGE` is excluded from the constrained model to avoid age-based rejection reason codes (credit capacity/over-indebtedness should be reflected by financial behavior and credit policy), while remaining in the unconstrained benchmark and post-hoc fairness/drift monitoring.
 
 ## Dataset
 
