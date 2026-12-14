@@ -1,5 +1,6 @@
 """Training pipeline comparing constrained Logistic Regression vs unconstrained LightGBM."""
 
+import argparse
 import json
 
 import joblib
@@ -17,17 +18,24 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from src.config import (
     CONSTRAINED_FEATURES,
-    METADATA_PATH,
+    CONSTRAINED_METADATA_PATH,
+    CONSTRAINED_MODEL_PATH,
     MLFLOW_EXPERIMENT_NAME,
-    MODEL_PATH,
     MODELS_DIR,
     RANDOM_STATE,
     TARGET_COL,
     TEST_DATA_FILE,
     TRAIN_DATA_FILE,
+    UNCONSTRAINED_METADATA_PATH,
+    UNCONSTRAINED_MODEL_PATH,
 )
 from src.evaluate import compute_expected_cost, evaluate_predictions
 from src.features import TrackType, build_features
+
+_TRACK_ARTIFACTS = {
+    "constrained": (CONSTRAINED_MODEL_PATH, CONSTRAINED_METADATA_PATH),
+    "unconstrained": (UNCONSTRAINED_MODEL_PATH, UNCONSTRAINED_METADATA_PATH),
+}
 
 
 def load_prepared_splits() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -99,7 +107,7 @@ def build_candidates() -> dict[str, tuple[TrackType, Pipeline, dict[str, list[ob
     }
 
 
-def train() -> None:
+def train(selected_track: str = "all") -> None:
     """Run 5-fold CV tuning on train parquet, held-out test evaluation, and MLflow logging."""
     train_df, test_df = load_prepared_splits()
 
@@ -112,14 +120,17 @@ def train() -> None:
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
     mlflow.set_experiment(MLFLOW_EXPERIMENT_NAME)
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
-    best_name = ""
-    best_track: TrackType = "constrained"
-    best_pipeline = None
-    best_metrics: dict[str, float] = {}
-    best_cost = float("inf")
+    candidates = {
+        name: cfg
+        for name, cfg in build_candidates().items()
+        if selected_track == "all" or cfg[0] == selected_track
+    }
+    if not candidates:
+        raise ValueError(f"Unknown track '{selected_track}'. Expected 'constrained', 'unconstrained', or 'all'.")
 
-    for name, (track, pipeline, param_space, n_iter) in build_candidates().items():
+    for name, (track, pipeline, param_space, n_iter) in candidates.items():
         X_train = build_features(train_df, track=track)
         X_test = build_features(test_df, track=track)
 
@@ -159,30 +170,35 @@ def train() -> None:
                     **search.best_params_,
                 }
             )
-            mlflow.log_metrics({**cv_metrics, **test_metrics})
+            all_metrics = {**cv_metrics, **test_metrics}
+            mlflow.log_metrics(all_metrics)
             mlflow.sklearn.log_model(best_candidate, name="model", serialization_format="cloudpickle")
 
+            model_path, metadata_path = _TRACK_ARTIFACTS[track]
+            joblib.dump(best_candidate, model_path)
+            metadata = {
+                "model_name": name,
+                "track": track,
+                "optimal_threshold": cv_metrics["optimal_threshold"],
+                "best_params": search.best_params_,
+                "metrics": all_metrics,
+            }
+            metadata_path.write_text(json.dumps(metadata, indent=2))
             print(f"[{name} | track={track}] best_params={search.best_params_} | CV={cv_metrics} | Test={test_metrics}")
+            print(f"Saved {track} model to {model_path}")
 
-            if test_metrics["test_expected_cost_per_1k"] < best_cost:
-                best_cost = test_metrics["test_expected_cost_per_1k"]
-                best_name = name
-                best_track = track
-                best_pipeline = best_candidate
-                best_metrics = {**cv_metrics, **test_metrics}
 
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(best_pipeline, MODEL_PATH)
-
-    metadata = {
-        "model_name": best_name,
-        "track": best_track,
-        "optimal_threshold": best_metrics["optimal_threshold"],
-        "metrics": best_metrics,
-    }
-    METADATA_PATH.write_text(json.dumps(metadata, indent=2))
-    print(f"Saved best model ({best_name}) to {MODEL_PATH}")
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Train credit risk scoring models.")
+    parser.add_argument(
+        "--track",
+        choices=["constrained", "unconstrained", "all"],
+        default="all",
+        help="Which modeling track to train (default: all).",
+    )
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    train()
+    args = _parse_args()
+    train(selected_track=args.track)

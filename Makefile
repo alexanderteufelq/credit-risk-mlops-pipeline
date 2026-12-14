@@ -1,10 +1,21 @@
-.PHONY: install train api test lint docker-build docker-run
+.PHONY: install prepare train train-constrained train-unconstrained monitor api test lint docker-build docker-run
+
+PYTHON ?= .venv/bin/python
 
 install:
 	pip install -e ".[dev]"
 
+prepare:
+	$(PYTHON) -m src.prepare
+
 train:
-	python -m src.train
+	$(PYTHON) -m src.train --track all
+
+train-constrained:
+	$(PYTHON) -m src.train --track constrained
+
+train-unconstrained:
+	$(PYTHON) -m src.train --track unconstrained
 
 monitor:
 	python -m src.monitor

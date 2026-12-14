@@ -9,8 +9,14 @@ PROCESSED_DIR = DATA_DIR / "processed"
 TRAIN_DATA_FILE = PROCESSED_DIR / "train.parquet"
 TEST_DATA_FILE = PROCESSED_DIR / "test.parquet"
 MODELS_DIR = ROOT_DIR / "models"
-MODEL_PATH = MODELS_DIR / "credit_risk_model.joblib"
-METADATA_PATH = MODELS_DIR / "model_metadata.json"
+CONSTRAINED_MODEL_PATH = MODELS_DIR / "constrained_model.joblib"
+CONSTRAINED_METADATA_PATH = MODELS_DIR / "constrained_metadata.json"
+UNCONSTRAINED_MODEL_PATH = MODELS_DIR / "unconstrained_model.joblib"
+UNCONSTRAINED_METADATA_PATH = MODELS_DIR / "unconstrained_metadata.json"
+
+# Default serving artifact points to the compliant constrained model
+MODEL_PATH = CONSTRAINED_MODEL_PATH
+METADATA_PATH = CONSTRAINED_METADATA_PATH
 
 ID_COL = "ID"
 TARGET_COL = "default.payment.next.month"
