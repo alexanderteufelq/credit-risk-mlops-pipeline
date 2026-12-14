@@ -27,28 +27,42 @@ This project uses the **Default of Credit Card Clients** dataset from the [UCI M
 ## Architecture
 
 ```text
-raw data ─▶ features.py ─▶ train.py (Stratified CV + MLflow) ─▶ models/model.joblib
-                                                                        │
-                 monitor.py (PSI / KS Drift Check) ◀────────────────────┼──▶ api.py (FastAPI + Docker)
+raw UCI CSV ─▶ prepare.py (dedup + stratified split) ─▶ data/processed/{train,test}.parquet
+                                                                 │
+                                                                 ▼
+                 features.py + woe.py ─▶ train.py (5-fold CV + tuning + MLflow)
+                                                │
+           ┌────────────────────────────────────┴────────────────────────────────────┐
+           ▼                                                                         ▼
+models/constrained_model.joblib                                       models/unconstrained_model.joblib
+  (API + reason codes)                                                  (Benchmark reference)
+           │
+           └──▶ api.py (FastAPI + Docker)     &     monitor.py (PSI / KS Drift + AGE check)
 ```
 
 ## Project Structure
 
 ```text
-├── .github/workflows/ci.yml    # Automated linting (ruff) & tests (pytest)
-├── data/                       # Dataset folder (raw CSVs gitignored) & data dictionary (README.md)
-├── models/                     # Saved model & metadata artifacts
-├── notebooks/                  # Exploratory analysis & business framing
+├── .github/workflows/ci.yml                 # Automated linting (ruff) & tests (pytest)
+├── data/                                    # Raw CSV (gitignored), processed splits & data/README.md
+├── models/                                  # Saved track models & metadata (gitignored)
+├── notebooks/
+│   ├── 01_eda_and_baseline.ipynb            # Initial EDA, data quality & business framing
+│   └── 02_feature_engineering_eda.ipynb     # Hypothesis testing (inactivity, WoE/PAY, ratios, AGE/MARRIAGE)
 ├── src/
-│   ├── config.py               # Paths, features, and business cost assumptions
-│   ├── features.py             # Reproducible feature engineering
-│   ├── evaluate.py             # ROC-AUC, PR-AUC & cost-optimal threshold tuning
-│   ├── train.py                # Baseline vs LightGBM training + MLflow logging
-│   ├── monitor.py              # Population Stability Index (PSI) & KS drift checks
-│   └── api.py                  # FastAPI service (/health, /predict)
-├── tests/                      # Unit & API integration tests
+│   ├── config.py                            # Paths, track feature sets, and business cost assumptions
+│   ├── features.py                          # Deterministic feature engineering & deduplication
+│   ├── woe.py                               # Leak-free Weight of Evidence (WoE) & IV transformer
+│   ├── prepare.py                           # Deduplication & stratified train/test parquet split
+│   ├── evaluate.py                          # ROC-AUC, PR-AUC, KS, Lift@5/10 & cost-optimal threshold
+│   ├── train.py                             # Two-track CV tuning + MLflow logging
+│   ├── monitor.py                           # Population Stability Index (PSI) & KS drift checks
+│   └── api.py                               # FastAPI service (/health, /predict with reason codes)
+├── tests/                                   # Unit & API integration tests
 ├── Dockerfile
+├── .dockerignore
 ├── Makefile
+├── Snakefile                                # Reproducible prepare -> train DAG
 └── pyproject.toml
 ```
 
@@ -59,20 +73,27 @@ raw data ─▶ features.py ─▶ train.py (Stratified CV + MLflow) ─▶ mode
 make install
 ```
 
-### 2. Train models & log to MLflow
-*(Runs on a synthetic credit dataset by default if no CSV is provided in `data/`, so you can test the pipeline immediately.)*
+### 2. Prepare data & train models
+*(Requires `data/UCI_Credit_Card.csv`; see [data/README.md](data/README.md) for download instructions.)*
 ```bash
-make train
+make prepare
+make train                   # Trains both constrained & unconstrained tracks
+# or train a single track:
+make train-constrained
+make train-unconstrained
+
 mlflow ui --port 5000
 ```
 
-### 3. Run tests & linter
+### 3. Run tests, drift monitor & linter
 ```bash
 make test
+make monitor
 make lint
 ```
 
 ### 4. Serve the API locally or with Docker
+*(Run `make prepare && make train-constrained` first so `models/constrained_model.joblib` exists before building the Docker image.)*
 ```bash
 make api
 # or
