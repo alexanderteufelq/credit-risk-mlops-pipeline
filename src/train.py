@@ -1,20 +1,24 @@
-"""Training pipeline comparing Logistic Regression baseline vs LightGBM with MLflow tracking."""
+"""Training pipeline comparing constrained Logistic Regression vs unconstrained LightGBM."""
 
 import json
+from pathlib import Path
+
 import joblib
 import mlflow
 import mlflow.sklearn
-import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
+from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from src.config import (
-    DATA_DIR,
+    CONSTRAINED_FEATURES,
+    DATA_FILE,
     METADATA_PATH,
     MLFLOW_EXPERIMENT_NAME,
     MODEL_PATH,
@@ -22,59 +26,60 @@ from src.config import (
     RANDOM_STATE,
     TARGET_COL,
 )
-from src.evaluate import evaluate_predictions
-from src.features import build_features
+from src.evaluate import compute_expected_cost, evaluate_predictions
+from src.features import TrackType, build_features, deduplicate_records
 
 
-def load_or_generate_data(n_samples: int = 5000) -> pd.DataFrame:
-    """Load dataset from data/credit_data.csv or generate synthetic credit risk data."""
-    csv_path = DATA_DIR / "credit_data.csv"
-    if csv_path.exists():
-        return pd.read_csv(csv_path)
+def load_data(data_path: Path = DATA_FILE) -> pd.DataFrame:
+    """Load raw UCI dataset and drop functional duplicates before splitting."""
+    if not data_path.exists():
+        raise FileNotFoundError(f"Dataset not found at {data_path}")
+    raw = pd.read_csv(data_path)
+    return deduplicate_records(raw)
 
-    rng = np.random.default_rng(RANDOM_STATE)
-    credit_limit = rng.lognormal(mean=10.5, sigma=0.7, size=n_samples)
-    age = rng.integers(21, 70, size=n_samples)
-    utilization_ratio = np.clip(rng.beta(2.0, 3.5, size=n_samples), 0.0, 1.5)
-    months_past_due = rng.choice([0, 1, 2, 3, 6], size=n_samples, p=[0.72, 0.12, 0.08, 0.05, 0.03])
-    payment_to_bill_ratio = np.clip(rng.normal(0.75, 0.3, size=n_samples), 0.0, 2.0)
-    num_late_payments_6m = rng.poisson(lam=0.4, size=n_samples)
 
-    # Latent default log-odds driven by delinquency and high credit utilization
-    logits = (
-        -2.6
-        + 1.6 * utilization_ratio
-        + 0.75 * months_past_due
-        + 0.45 * num_late_payments_6m
-        - 0.9 * payment_to_bill_ratio
-        - 0.015 * (age - 35)
+def split_train_test(
+    df: pd.DataFrame,
+    test_size: float = 0.2,
+    random_state: int = RANDOM_STATE,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Stratified train/test split preserving the positive default ratio."""
+    train_df, test_df = train_test_split(
+        df,
+        test_size=test_size,
+        stratify=df[TARGET_COL],
+        random_state=random_state,
     )
-    probs = 1.0 / (1.0 + np.exp(-logits))
-    default = rng.binomial(1, probs)
+    return train_df.reset_index(drop=True), test_df.reset_index(drop=True)
 
-    return pd.DataFrame(
-        {
-            "credit_limit": credit_limit,
-            "age": age,
-            "utilization_ratio": utilization_ratio,
-            "months_past_due": months_past_due,
-            "payment_to_bill_ratio": payment_to_bill_ratio,
-            "num_late_payments_6m": num_late_payments_6m,
-            TARGET_COL: default,
-        }
+
+def build_candidates() -> dict[str, tuple[TrackType, Pipeline]]:
+    """Define constrained explainable and unconstrained benchmark pipelines."""
+    cat_cols = ["education_clean"]
+    num_cols = [c for c in CONSTRAINED_FEATURES if c not in cat_cols]
+
+    constrained_prep = ColumnTransformer(
+        transformers=[
+            (
+                "num",
+                Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())]),
+                num_cols,
+            ),
+            (
+                "cat",
+                OneHotEncoder(drop="first", handle_unknown="ignore"),
+                cat_cols,
+            ),
+        ]
     )
-
-
-def build_candidates() -> dict[str, Pipeline]:
-    """Define candidate pipelines to benchmark."""
-    baseline = Pipeline(
+    constrained_logistic = Pipeline(
         [
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler()),
+            ("prep", constrained_prep),
             ("clf", LogisticRegression(class_weight="balanced", max_iter=1000, random_state=RANDOM_STATE)),
         ]
     )
-    lgbm = Pipeline(
+
+    unconstrained_lgbm = Pipeline(
         [
             ("imputer", SimpleImputer(strategy="median")),
             (
@@ -90,47 +95,79 @@ def build_candidates() -> dict[str, Pipeline]:
             ),
         ]
     )
-    return {"logistic_baseline": baseline, "lightgbm": lgbm}
+
+    return {
+        "constrained_logistic": ("constrained", constrained_logistic),
+        "unconstrained_lgbm": ("unconstrained", unconstrained_lgbm),
+    }
 
 
 def train() -> None:
-    """Run stratified CV, log experiments to MLflow, and persist the best model."""
-    df = load_or_generate_data()
-    X = build_features(df)
-    y = df[TARGET_COL].to_numpy()
+    """Run stratified split, 5-fold CV on train, held-out test evaluation, and MLflow logging."""
+    df = load_data()
+    train_df, test_df = split_train_test(df, test_size=0.2, random_state=RANDOM_STATE)
+
+    y_train = train_df[TARGET_COL].to_numpy()
+    y_test = test_df[TARGET_COL].to_numpy()
+    print(
+        f"Train: {len(train_df):,} rows (default={y_train.mean() * 100:.2f}%) | "
+        f"Test: {len(test_df):,} rows (default={y_test.mean() * 100:.2f}%)"
+    )
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
     mlflow.set_experiment(MLFLOW_EXPERIMENT_NAME)
 
     best_name = ""
+    best_track: TrackType = "constrained"
     best_pipeline = None
     best_metrics: dict[str, float] = {}
     best_cost = float("inf")
 
-    for name, pipeline in build_candidates().items():
+    for name, (track, pipeline) in build_candidates().items():
+        X_train = build_features(train_df, track=track)
+        X_test = build_features(test_df, track=track)
+
         with mlflow.start_run(run_name=name):
-            oof_probs = cross_val_predict(pipeline, X, y, cv=cv, method="predict_proba")[:, 1]
-            metrics = evaluate_predictions(y, oof_probs)
+            oof_probs = cross_val_predict(pipeline, X_train, y_train, cv=cv, method="predict_proba")[:, 1]
+            cv_metrics = evaluate_predictions(y_train, oof_probs)
 
-            mlflow.log_params({"model_type": name, "n_samples": len(df), "default_rate": float(y.mean())})
-            mlflow.log_metrics(metrics)
+            pipeline.fit(X_train, y_train)
+            test_probs = pipeline.predict_proba(X_test)[:, 1]
+            threshold = cv_metrics["optimal_threshold"]
+            test_metrics = {
+                "test_roc_auc": float(roc_auc_score(y_test, test_probs)),
+                "test_pr_auc": float(average_precision_score(y_test, test_probs)),
+                "test_expected_cost_per_1k": round(compute_expected_cost(y_test, test_probs, threshold), 2),
+            }
 
-            pipeline.fit(X, y)
-            mlflow.sklearn.log_model(pipeline, artifact_path="model")
+            mlflow.log_params(
+                {
+                    "model_type": name,
+                    "track": track,
+                    "n_train": len(train_df),
+                    "n_test": len(test_df),
+                    "train_default_rate": float(y_train.mean()),
+                    "test_default_rate": float(y_test.mean()),
+                }
+            )
+            mlflow.log_metrics({**cv_metrics, **test_metrics})
+            mlflow.sklearn.log_model(pipeline, name="model", serialization_format="cloudpickle")
 
-            print(f"[{name}] {metrics}")
+            print(f"[{name} | track={track}] CV={cv_metrics} | Test={test_metrics}")
 
-            if metrics["expected_cost_per_1k"] < best_cost:
-                best_cost = metrics["expected_cost_per_1k"]
+            if test_metrics["test_expected_cost_per_1k"] < best_cost:
+                best_cost = test_metrics["test_expected_cost_per_1k"]
                 best_name = name
+                best_track = track
                 best_pipeline = pipeline
-                best_metrics = metrics
+                best_metrics = {**cv_metrics, **test_metrics}
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(best_pipeline, MODEL_PATH)
 
     metadata = {
         "model_name": best_name,
+        "track": best_track,
         "optimal_threshold": best_metrics["optimal_threshold"],
         "metrics": best_metrics,
     }
