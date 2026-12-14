@@ -84,22 +84,29 @@ Example request:
 curl -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
   -d '{
-    "credit_limit": 50000,
-    "age": 34,
-    "utilization_ratio": 0.42,
-    "months_past_due": 0,
-    "payment_to_bill_ratio": 0.85,
-    "num_late_payments_6m": 0
+    "LIMIT_BAL": 50000,
+    "SEX": 2,
+    "EDUCATION": 2,
+    "MARRIAGE": 1,
+    "AGE": 34,
+    "PAY_0": 0, "PAY_2": 0, "PAY_3": 0, "PAY_4": 0, "PAY_5": 0, "PAY_6": 0,
+    "BILL_AMT1": 21000, "BILL_AMT2": 20000, "BILL_AMT3": 18000,
+    "BILL_AMT4": 15000, "BILL_AMT5": 12000, "BILL_AMT6": 10000,
+    "PAY_AMT1": 17000, "PAY_AMT2": 2000, "PAY_AMT3": 2000,
+    "PAY_AMT4": 2000, "PAY_AMT5": 2000, "PAY_AMT6": 2000
   }'
 ```
 
 ## Results
-*TODO: Update with your final dataset metrics after running `make train`.*
+Evaluated on the held-out stratified test split (`5,993` deduplicated clients; `22.13%` default rate) using thresholds tuned via 5-fold CV on `train` (`23,972` clients) under `COST_FN = 5.0` vs. `COST_FP = 1.0`.
 
-| Model | ROC-AUC | PR-AUC | Optimal Threshold | Expected Cost / 1k Loans |
-|---|---|---|---|---|
-| Logistic Regression (Baseline) | — | — | — | — |
-| LightGBM | — | — | — | — |
+| Track | Model | ROC-AUC | PR-AUC | KS | Lift@5% | Lift@10% | Optimal Threshold | Expected Cost / 1k |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Constrained | Logistic Regression (Scaled) | 0.7625 | 0.5276 | 0.4155 | 3.27 | 3.08 | 0.39 | 578.34 |
+| Constrained | Logistic Regression (WoE / IV) | **0.7640** | 0.5213 | 0.4111 | 3.25 | **3.15** | 0.40 | **574.67** |
+| Constrained | Decision Tree (max_depth=6) | 0.7620 | **0.5278** | 0.4115 | **3.49** | **3.15** | 0.39 | 594.19 |
+| Unconstrained | LightGBM | **0.7789** | **0.5640** | **0.4250** | **3.57** | **3.15** | 0.43 | 570.17 |
+| Unconstrained | XGBoost | 0.7784 | 0.5571 | 0.4181 | 3.51 | **3.15** | 0.42 | **561.99** |
 
 ## Acknowledgements
 

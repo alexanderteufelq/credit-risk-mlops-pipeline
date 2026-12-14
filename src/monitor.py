@@ -1,10 +1,10 @@
-"""Simple data drift monitoring using Population Stability Index (PSI) and KS test."""
+"""Data drift and fairness monitoring using Population Stability Index (PSI) and KS test."""
 
 import numpy as np
 import pandas as pd
 from scipy.stats import ks_2samp
 
-from src.config import RAW_FEATURES
+from src.config import MONITOR_FEATURES, TEST_DATA_FILE, TRAIN_DATA_FILE
 
 
 def compute_psi(expected: np.ndarray, actual: np.ndarray, bins: int = 10) -> float:
@@ -25,12 +25,16 @@ def compute_psi(expected: np.ndarray, actual: np.ndarray, bins: int = 10) -> flo
     return float(psi)
 
 
-def check_drift(reference_df: pd.DataFrame, current_df: pd.DataFrame) -> pd.DataFrame:
-    """Evaluate PSI and two-sample KS test for each raw input feature."""
+def check_drift(
+    reference_df: pd.DataFrame,
+    current_df: pd.DataFrame,
+    features: list[str] = MONITOR_FEATURES,
+) -> pd.DataFrame:
+    """Evaluate PSI and two-sample KS test for each monitored input feature."""
     rows = []
-    for col in RAW_FEATURES:
-        ref_vals = reference_df[col].dropna().to_numpy()
-        cur_vals = current_df[col].dropna().to_numpy()
+    for col in features:
+        ref_vals = reference_df[col].dropna().to_numpy(dtype=float)
+        cur_vals = current_df[col].dropna().to_numpy(dtype=float)
         psi = compute_psi(ref_vals, cur_vals)
         _, ks_pvalue = ks_2samp(ref_vals, cur_vals)
         status = "ALERT" if psi >= 0.25 else ("WARN" if psi >= 0.10 else "OK")
@@ -46,10 +50,7 @@ def check_drift(reference_df: pd.DataFrame, current_df: pd.DataFrame) -> pd.Data
 
 
 if __name__ == "__main__":
-    from src.train import load_or_generate_data
-
-    ref = load_or_generate_data(n_samples=3000)
-    # Simulate moderate drift on utilization_ratio
-    cur = load_or_generate_data(n_samples=1000)
-    cur["utilization_ratio"] = np.clip(cur["utilization_ratio"] + 0.25, 0.0, 1.5)
+    ref = pd.read_parquet(TRAIN_DATA_FILE)
+    cur = pd.read_parquet(TEST_DATA_FILE)
+    print("=== Train vs. Held-Out Test Drift Check ===")
     print(check_drift(ref, cur).to_string(index=False))
