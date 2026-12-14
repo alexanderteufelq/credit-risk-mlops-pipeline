@@ -11,6 +11,7 @@ build/
 # Data & ML artifacts
 data/*.csv
 data/*.parquet
+data/processed/
 !data/.gitkeep
 mlruns/
 mlartifacts/

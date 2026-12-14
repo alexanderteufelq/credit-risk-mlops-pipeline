@@ -5,6 +5,9 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 DATA_FILE = DATA_DIR / "UCI_Credit_Card.csv"
+PROCESSED_DIR = DATA_DIR / "processed"
+TRAIN_DATA_FILE = PROCESSED_DIR / "train.parquet"
+TEST_DATA_FILE = PROCESSED_DIR / "test.parquet"
 MODELS_DIR = ROOT_DIR / "models"
 MODEL_PATH = MODELS_DIR / "credit_risk_model.joblib"
 METADATA_PATH = MODELS_DIR / "model_metadata.json"
