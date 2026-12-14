@@ -15,7 +15,9 @@ data/processed/
 !data/.gitkeep
 mlruns/
 mlartifacts/
+mlflow.db
 models/*.joblib
+models/*.json
 !models/.gitkeep
 
 # Notebooks & IDE
