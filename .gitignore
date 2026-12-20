@@ -27,5 +27,4 @@ models/*.json
 .pytest_cache/
 .ruff_cache/
 .env
-.github/
 GEMINI.md

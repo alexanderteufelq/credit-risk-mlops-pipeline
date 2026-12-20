@@ -40,6 +40,7 @@ rule train_constrained:
         test="data/processed/test.parquet",
         config="src/config.py",
         features="src/features.py",
+        woe="src/woe.py",
         evaluate="src/evaluate.py",
     output:
         model="models/constrained_model.joblib",

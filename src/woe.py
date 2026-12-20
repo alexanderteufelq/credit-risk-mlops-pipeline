@@ -53,7 +53,7 @@ class WoEEncoder(BaseEstimator, TransformerMixin):
                 keys = series.astype(object).fillna("__MISSING__")
 
             woe_map = self.woe_maps_[col]
-            out[col] = keys.map(lambda k: woe_map.get(k, 0.0)).astype(float)
+            out[col] = keys.map(woe_map).fillna(0.0).astype(float)
 
         return out
 

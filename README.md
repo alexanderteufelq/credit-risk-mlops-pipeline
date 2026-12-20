@@ -1,6 +1,6 @@
 # Credit Risk Scoring — End-to-End MLOps Pipeline
 
-Production-oriented credit default prediction pipeline built with **LightGBM**, **MLflow**, **FastAPI**, **Docker**, and automated **data drift monitoring**.
+Production-oriented credit default prediction pipeline built with **scikit-learn**, **LightGBM / XGBoost**, **MLflow**, **FastAPI**, **Docker**, and automated **drift & fairness monitoring**.
 
 ## Business Problem
 
@@ -56,7 +56,7 @@ models/constrained_model.joblib                                       models/unc
 │   ├── prepare.py                           # Deduplication & stratified train/test parquet split
 │   ├── evaluate.py                          # ROC-AUC, PR-AUC, KS, Lift@5/10 & cost-optimal threshold
 │   ├── train.py                             # Two-track CV tuning + MLflow logging
-│   ├── monitor.py                           # Population Stability Index (PSI) & KS drift checks
+│   ├── monitor.py                           # PSI / KS drift checks & post-hoc fairness monitoring
 │   └── api.py                               # FastAPI service (/health, /predict with reason codes)
 ├── tests/                                   # Unit & API integration tests
 ├── Dockerfile

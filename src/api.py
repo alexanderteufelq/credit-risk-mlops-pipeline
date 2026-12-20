@@ -22,25 +22,37 @@ _state: dict[str, object] = {
 _REASON_LABELS: dict[str, str] = {
     "curr_delay": "Recent payment delinquency (PAY_0)",
     "max_delay_6m": "Peak delinquency severity over last 6 months",
-    "n_delayed_months_6m": "Repeated late payments over last 6 months",
-    "util_mean_6m": "High average credit utilization over last 6 months",
+    "n_delayed_months_6m": "Late payment count over last 6 months",
+    "util_mean_6m": "Average credit utilization over last 6 months",
     "high_utilization_flag": "Average utilization >= 80% of credit limit",
-    "pay_to_bill_sept": "Low payment coverage relative to prior bill",
+    "pay_to_bill_sept": "Payment coverage relative to prior bill",
     "no_prior_bill_flag": "No positive prior bill statement",
     "log_limit_bal": "Credit limit tier",
-    "n_zero_mov_6m": "Extended zero-movement inactivity over 6 months",
+    "n_zero_mov_6m": "Zero-movement inactivity count over 6 months",
     "all_zero_mov_6m": "Zero bill and payment activity for all 6 months",
-    "n_min_pay_6m": "Minimum-payment history over 6 months",
+    "n_min_pay_6m": "Minimum-payment count over 6 months",
     "all_6m_min_pay": "Consistent minimum payments across all 6 months",
-    "n_paid_full_6m": "Full-payment history over 6 months",
+    "n_paid_full_6m": "Full-payment count over 6 months",
     "is_pay0_minus2": "No payment due status in most recent month",
     "is_pay0_minus1": "Paid-in-full status in most recent month",
     "education_clean": "Education tier",
+    "education_clean_2": "Education tier (university)",
+    "education_clean_3": "Education tier (high school)",
+    "education_clean_4": "Education tier (other)",
 }
 
 
+def _resolve_label(feature_name: str) -> str:
+    """Map an internal or one-hot feature name to a human-readable reason label."""
+    if feature_name in _REASON_LABELS:
+        return _REASON_LABELS[feature_name]
+    if feature_name.startswith("education_clean_"):
+        return f"Education tier (code {feature_name.rsplit('_', 1)[-1]})"
+    return feature_name
+
+
 def _extract_reason_codes(model: object, features: pd.DataFrame, top_k: int = 3) -> list[str]:
-    """Return top auditable risk drivers for a single scored applicant."""
+    """Return top auditable risk-increasing drivers for a single scored applicant."""
     named_steps = getattr(model, "named_steps", None)
     if not named_steps or "clf" not in named_steps:
         return []
@@ -52,7 +64,7 @@ def _extract_reason_codes(model: object, features: pd.DataFrame, top_k: int = 3)
             names = list(transformed.columns)
             vals = transformed.iloc[0].to_numpy(dtype=float)
         elif "prep" in named_steps:
-            vals = named_steps["prep"].transform(features)[0]
+            vals = np.asarray(named_steps["prep"].transform(features))[0]
             names = [str(n).split("__", 1)[-1] for n in named_steps["prep"].get_feature_names_out()]
         else:
             vals = features.iloc[0].to_numpy(dtype=float)
@@ -61,7 +73,7 @@ def _extract_reason_codes(model: object, features: pd.DataFrame, top_k: int = 3)
         contribs = vals * clf.coef_[0]
         ranked = sorted(zip(names, contribs), key=lambda x: x[1], reverse=True)
         return [
-            f"{_REASON_LABELS.get(name, name)} (impact={score:+.2f})"
+            f"{_resolve_label(name)} (impact={score:+.2f})"
             for name, score in ranked[:top_k]
             if score > 0
         ]
@@ -69,21 +81,36 @@ def _extract_reason_codes(model: object, features: pd.DataFrame, top_k: int = 3)
     if hasattr(clf, "decision_path"):
         X_imp = named_steps["imputer"].transform(features) if "imputer" in named_steps else features.to_numpy()
         node_indicator = clf.decision_path(X_imp)
-        node_indices = node_indicator.indices[node_indicator.indptr[0] : node_indicator.indptr[1]]
+        node_indices = list(node_indicator.indices[node_indicator.indptr[0] : node_indicator.indptr[1]])
         tree = clf.tree_
         cols = list(features.columns)
-        rules: list[str] = []
-        for node_id in node_indices:
-            feat_idx = int(tree.feature[node_id])
+
+        def _node_risk(node_id: int) -> float:
+            counts = tree.value[node_id][0]
+            total = float(np.sum(counts))
+            return float(counts[1] / total) if total > 0 else 0.0
+
+        risk_drivers: list[tuple[float, str]] = []
+        for idx in range(len(node_indices) - 1):
+            parent_id = int(node_indices[idx])
+            child_id = int(node_indices[idx + 1])
+            feat_idx = int(tree.feature[parent_id])
             if feat_idx < 0:
                 continue
+            risk_delta = _node_risk(child_id) - _node_risk(parent_id)
+            if risk_delta <= 0:
+                continue
             feat_name = cols[feat_idx]
-            thresh = float(tree.threshold[node_id])
+            thresh = float(tree.threshold[parent_id])
             val = float(np.asarray(X_imp)[0, feat_idx])
             op = "<=" if val <= thresh else ">"
-            label = _REASON_LABELS.get(feat_name, feat_name)
-            rules.append(f"{label} ({feat_name}={val:.2f} {op} {thresh:.2f})")
-        return rules[:top_k]
+            label = _resolve_label(feat_name)
+            risk_drivers.append(
+                (risk_delta, f"{label} ({feat_name}={val:.2f} {op} {thresh:.2f}, risk_delta={risk_delta:+.2f})")
+            )
+
+        risk_drivers.sort(key=lambda item: item[0], reverse=True)
+        return [desc for _, desc in risk_drivers[:top_k]]
 
     return []
 
